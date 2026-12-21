@@ -112,7 +112,7 @@ public struct SetupView: View {
                 Spacer()
                 Button(nextLabel, action: setup.next).buttonStyle(.borderedProminent).disabled(!setup.canContinue)
             }.padding(.horizontal, 24).padding(.vertical, 14)
-        }.frame(width: 560, height: 560)
+        }.frame(width: 580, height: 700)
     }
 
     private var title: String {
@@ -234,25 +234,30 @@ public struct SetupView: View {
 /// What to click after "Allow…", in the words macOS uses. Shown until access is there.
 struct AccessSteps: View {
     @ObservedObject var controller: DictationController
-    static var steps: [LocalizedStringKey] {
+    struct Step { let text: LocalizedStringKey; var picture: AccessPicture.Window? }
+    static var steps: [Step] {
         if #available(macOS 27.3, *) {
-            return ["Click **Allow…** above. If System Settings opens, click **Add App** there and choose SayPill, usually under **Recently Requested**.",
-                    "Choose **Override System Protections**.",
-                    "Click **OK** next to every item, then **Allow System & App Protection Override**. Confirm with Touch ID or your password."]
+            return [Step(text: "Click **Allow…** above. If the System Settings list opens, click **+** below the list and choose **SayPill**.", picture: .addApp),
+                    Step(text: "Click **Override System Protections** on the left, not the coloured button.", picture: .choose),
+                    Step(text: "Click **OK** on every row, scrolling down to see them all. Then click **Allow System & App Protection Override** at the bottom left and confirm.", picture: .warning)]
         }
-        return ["Click **Allow…** above.", "In System Settings, switch on SayPill under **Accessibility**."]
+        return [Step(text: "Click **Allow…** above."), Step(text: "In System Settings, switch on SayPill under **Accessibility**.")]
     }
+    var body: some View { if !controller.appsAllowed { AccessStepList() } }
+}
+
+struct AccessStepList: View {
     var body: some View {
-        if !controller.appsAllowed {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Self.steps.indices, id: \.self) { i in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(i + 1)").font(.callout.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).frame(width: 14)
-                        Text(Self.steps[i]).font(.callout).fixedSize(horizontal: false, vertical: true)
-                    }.accessibilityElement(children: .combine)
-                }
-            }.padding(.vertical, 3)
-        }
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(AccessSteps.steps.indices, id: \.self) { i in
+                let step = AccessSteps.steps[i]
+                HStack(alignment: .top, spacing: 10) {
+                    Text("\(i + 1)").font(.callout.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).frame(width: 14)
+                    Text(step.text).font(.callout).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    if let picture = step.picture { AccessPicture(window: picture) }
+                }.accessibilityElement(children: .combine)
+            }
+        }.padding(.vertical, 5)
     }
 }
 
