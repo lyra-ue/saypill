@@ -1,0 +1,37 @@
+# SayPill
+
+Dictation for the Mac that runs entirely on your Mac. Hold **Fn**, talk, let go: the text appears at your cursor, in any app.
+
+- **Private:** speech becomes text on your Mac. No account, no server, no tracking.
+- **Hands-free:** tap Fn twice to keep recording, once to stop.
+- **Light on memory:** the speech model is loaded while you talk and leaves memory when it isn't used.
+- **Tidy text:** paragraphs, email greetings and sign-offs, and your own corrections for names.
+- **Swappable speech models:** Cohere Transcribe 2.0 Nano (455 MB, 14 languages) or Parakeet Ultra (631 MB, 25 languages).
+
+## Requirements
+macOS 14 or later. Made for Macs with Apple silicon. The Intel version builds, but hasn't been tested on a real Intel Mac.
+
+## Build it yourself
+You need Xcode with Swift 6.2 or later.
+
+```bash
+./build.sh              # builds SayPill.app in this folder
+./build.sh universal    # also includes Intel Macs
+swift test              # runs the tests
+NETWORK_TESTS=1 swift test   # also tests the model download
+```
+
+Without an Apple Development certificate, macOS asks for the permissions again after every rebuild.
+SayPill needs the microphone, and access to all apps to notice the dictation key and to paste the text.
+On first start it downloads the speech model you choose from Hugging Face.
+
+## Add a speech model
+Add an entry to `SpeechModel.all` in [Models.swift](Sources/SayPillKit/Models.swift): a name, the Hugging Face repository, its files, and how to load it. A model needs one function: audio samples in, text out. The app takes care of the download, checks, switching and memory. Add its credit to [AboutView.swift](Sources/SayPillKit/AboutView.swift) and [NOTICE.md](NOTICE.md); a test checks this.
+
+## Publisher
+SayPill is made and published by [Universal Everything GmbH](https://universaleverything.io).
+
+## Licence
+© 2026 Universal Everything GmbH. The source is available under the [PolyForm Shield License 1.0.0](LICENSE.md): you may read, use, change and share it, also at work, but not to provide a product that competes with SayPill.
+
+SayPill uses [FluidAudio](https://github.com/FluidInference/FluidAudio) and speech models by Cohere and Moondream, which keep their own licences. See [NOTICE.md](NOTICE.md).

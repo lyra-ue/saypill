@@ -1,0 +1,279 @@
+import AppKit
+import AVFoundation
+import os
+import SwiftUI
+
+/// First start: permissions, speech model, microphone, practice.
+@MainActor
+public final class SetupModel: ObservableObject {
+    public enum Step: Int, CaseIterable { case permissions, model, microphone, practice }
+
+    @Published public internal(set) var step: Step
+    /// The microphone picked up a voice.
+    @Published var heard = false
+    @Published var micProblem: String?
+    let meter = LevelMeter()
+    let controller: DictationController
+    var onFinish: () -> Void
+    private var loudMoments = 0
+    private let log = Logger(subsystem: "com.saypill.mac", category: "setup")
+    private var recorder: AudioRecorder?
+
+    public init(controller: DictationController, from step: Step? = nil, onFinish: @escaping () -> Void = {}) {
+        self.controller = controller; self.onFinish = onFinish
+        self.step = step ?? Self.firstOpen(allowed: controller.micAllowed && controller.appsAllowed, installed: controller.settings.model.isInstalled)
+    }
+
+    /// Someone who quit halfway continues where something is missing.
+    static func firstOpen(allowed: Bool, installed: Bool) -> Step { !allowed ? .permissions : !installed ? .model : .microphone }
+
+    /// The model may still be downloading while the microphone is tested.
+    static func canContinue(_ step: Step, allowed: Bool, installed: Bool, downloading: Bool) -> Bool {
+        switch step {
+        case .permissions: return allowed
+        case .model: return installed || downloading
+        case .microphone, .practice: return true
+        }
+    }
+    var canContinue: Bool {
+        let model = controller.settings.model
+        return Self.canContinue(step, allowed: controller.micAllowed && controller.appsAllowed, installed: model.isInstalled, downloading: controller.downloads[model.id] != nil)
+    }
+
+    func next() {
+        guard canContinue else { return }
+        if let next = Step(rawValue: step.rawValue + 1) { step = next } else { onFinish() }
+    }
+    func back() { if let previous = Step(rawValue: step.rawValue - 1) { step = previous } }
+
+    /// Single clicks and bumps don't count as a voice.
+    func hear(_ level: Float) {
+        meter.push(level)
+        if level > 0.12 { loudMoments += 1 }
+        if loudMoments >= 6, !heard { heard = true }
+    }
+
+    func startListening() {
+        guard recorder == nil, controller.micAllowed else { return }
+        let new = AudioRecorder()
+        recorder = new
+        micProblem = nil
+        log.info("microphone test on")
+        new.onLevel = { [weak self, weak new] level in
+            _ = new?.take { $0.count }  // only the loudness is needed, so the sound is dropped at once
+            DispatchQueue.main.async { MainActor.assumeIsolated { if let self, let new, self.recorder === new { self.hear(level) } } }
+        }
+        Task {
+            do { try await new.start() } catch { if recorder === new { recorder = nil; micProblem = error.localizedDescription } }
+            if recorder !== new { await new.stop() }  // stopped while it was still starting
+        }
+    }
+    func stopListening() {
+        guard let old = recorder else { return }
+        recorder = nil
+        log.info("microphone test off")
+        meter.clear()
+        Task { await old.stop() }
+    }
+    var isListening: Bool { recorder != nil }
+}
+
+public struct SetupView: View {
+    @ObservedObject var setup: SetupModel
+    @ObservedObject var controller: DictationController
+    @ObservedObject var settings: Settings
+    @State private var practiceText = ""
+    @State private var showPrivacy = false
+    @FocusState private var typing: Bool
+
+    public init(setup: SetupModel) { self.setup = setup; controller = setup.controller; settings = setup.controller.settings }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.title.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Text(subtitle).font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.padding(.horizontal, 32).padding(.top, 28).padding(.bottom, 8)
+            Group {
+                switch setup.step {
+                case .permissions: permissions
+                case .model: model
+                case .microphone: microphone
+                case .practice: practice
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            Divider()
+            HStack {
+                if setup.step != .permissions { Button("Back", action: setup.back) }
+                Spacer()
+                HStack(spacing: 7) {
+                    ForEach(SetupModel.Step.allCases, id: \.self) { Circle().fill($0 == setup.step ? Color.accentColor : .secondary.opacity(0.3)).frame(width: 7, height: 7) }
+                }.accessibilityElement(children: .ignore).accessibilityLabel("Step \(setup.step.rawValue + 1) of \(SetupModel.Step.allCases.count)")
+                Spacer()
+                Button(nextLabel, action: setup.next).buttonStyle(.borderedProminent).disabled(!setup.canContinue)
+            }.padding(.horizontal, 24).padding(.vertical, 14)
+        }.frame(width: 560, height: 560)
+    }
+
+    private var title: String {
+        switch setup.step {
+        case .permissions: return "Welcome to SayPill"
+        case .model: return "Download the speech model"
+        case .microphone: return "Say something"
+        case .practice: return "Try it"
+        }
+    }
+    private var subtitle: String {
+        switch setup.step {
+        case .permissions: return "Talk, and SayPill types it into whatever app you’re using. It runs entirely on this Mac: your voice and text are never sent anywhere."
+        case .model: return "It turns your voice into text on this Mac. After this download, SayPill works without the internet."
+        case .microphone: return "The bars should move while you talk and stay flat when you’re quiet."
+        case .practice: return "Click into the box, then dictate. In other apps it works the same way."
+        }
+    }
+    private var nextLabel: String {
+        switch setup.step {
+        case .microphone: return setup.heard ? "Continue" : "Skip"
+        case .practice: return "Done"
+        default: return "Continue"
+        }
+    }
+
+    private var permissions: some View {
+        Form {
+            Section {
+                PermissionRow(name: "Microphone", why: "To hear you. Sound is never saved.", ok: controller.micAllowed, ask: controller.askForMicrophone)
+                PermissionRow(name: "Access to all apps", why: "To notice the dictation key and paste into any app.", ok: controller.appsAllowed, ask: controller.askForAppsOrOpenSettings)
+                AccessSteps(controller: controller)
+            } footer: { note(Self.accessHelp) }
+            Section { Button("How SayPill Protects Your Privacy…") { showPrivacy = true } }
+        }.formStyle(.grouped)
+        .sheet(isPresented: $showPrivacy) {
+            VStack(spacing: 0) {
+                PrivacyView()
+                Button("Done") { showPrivacy = false }.keyboardShortcut(.defaultAction).padding(14)
+            }.frame(width: 500, height: 520)
+        }
+    }
+    static var accessHelp: String {
+        let use = "SayPill uses this access only to notice the dictation key, see where your cursor is, and paste your text there."
+        if #available(macOS 27.3, *) { return "The warning looks alarming because macOS lists everything an app with this access could do. " + use }
+        return use
+    }
+
+    private var model: some View {
+        Form {
+            Section {
+                LabeledContent {
+                    if let progress = controller.downloads[settings.model.id] {
+                        ProgressView(value: progress).frame(width: 130)
+                        Text("\(Int(progress * 100)) %").monospacedDigit().foregroundStyle(.secondary)
+                    } else if settings.model.isInstalled {
+                        Label("Ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else {
+                        Button("Download \(settings.model.megabytes) MB") { controller.download(settings.model) }
+                    }
+                } label: { Text(settings.model.name); Text(settings.model.note) }
+                if let problem = controller.downloadProblem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            } footer: { note(controller.downloads[settings.model.id] != nil ? "You can continue while it downloads." : "You can switch to another model later in Settings.") }
+            Section {
+                LanguagePicker(settings: settings)
+            } footer: { note("Automatic also works if you switch between languages. If you only speak one, choosing it helps with short sentences.") }
+        }.formStyle(.grouped)
+    }
+
+    private var microphone: some View {
+        VStack(spacing: 22) {
+            Waveform(meter: setup.meter).scaleEffect(2).frame(width: 300, height: 84).background(Capsule().fill(.black.opacity(0.92)))
+            Group {
+                if let problem = setup.micProblem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                else if setup.heard { Label("SayPill hears you", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                else { Text("Listening…").foregroundStyle(.secondary) }
+            }.font(.title3)
+            VStack(spacing: 8) {
+                Text("Microphone: \(AVCaptureDevice.default(for: .audio)?.localizedName ?? "none found")").foregroundStyle(.secondary)
+                Button("Choose Another in Sound Settings…") { openSystemSettings("com.apple.Sound-Settings.extension") }
+            }
+        }.padding(.top, 48)
+        .onAppear(perform: setup.startListening).onDisappear(perform: setup.stopListening)
+        // A dictation needs the microphone for itself.
+        .onChange(of: controller.phase) { _, phase in if phase == .idle { setup.startListening() } else { setup.stopListening() } }
+    }
+
+    private var practice: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let progress = controller.downloads[settings.model.id] {
+                HStack { Text("The speech model is still downloading"); ProgressView(value: progress).frame(width: 130) }.foregroundStyle(.secondary)
+            } else if !settings.model.isInstalled {
+                Label("The speech model is missing. Go back to download it.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            task(.hold, "Hold \(settings.trigger.label), talk, then let go")
+            task(.handsFree, "Tap \(settings.trigger.label) twice, talk, then tap once to stop")
+            TextEditor(text: $practiceText).font(.title3).scrollContentBackground(.hidden).padding(8).focused($typing)
+                .background(RoundedRectangle(cornerRadius: 8).fill(.background)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.secondary.opacity(0.3)))
+                .frame(height: 120).accessibilityLabel("Practice text")
+            if settings.trigger == .fn {
+                HStack(alignment: .firstTextBaseline) {
+                    note("Does something else open when you press Fn? Set “Press 🌐 key to” to “Do Nothing” and turn off the Dictation shortcut.")
+                    Button("Keyboard Settings…") { openSystemSettings("com.apple.Keyboard-Settings.extension") }
+                }
+            }
+            Toggle("Open SayPill when I log in", isOn: Binding(get: { settings.openAtLogin }, set: { settings.openAtLogin = $0 }))
+        }.padding(.horizontal, 32).padding(.top, 14).onAppear { typing = true }
+    }
+    private func task(_ style: DictationController.Style, _ text: String) -> some View {
+        let done = controller.practiced.contains(style)
+        return Label { Text(text) } icon: { Image(systemName: done ? "checkmark.circle.fill" : "circle").foregroundStyle(done ? .green : .secondary) }
+            .font(.title3).accessibilityValue(done ? "Done" : "Not done yet")
+    }
+    private func note(_ text: String) -> some View {
+        Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// What to click after "Allow…", in the words macOS uses. Shown until access is there.
+struct AccessSteps: View {
+    @ObservedObject var controller: DictationController
+    static var steps: [LocalizedStringKey] {
+        if #available(macOS 27.3, *) {
+            return ["Click **Allow…** above. If System Settings opens, click **Add App** there and choose SayPill, usually under **Recently Requested**.",
+                    "Choose **Override System Protections**.",
+                    "Click **OK** next to every item, then **Allow System & App Protection Override**. Confirm with Touch ID or your password."]
+        }
+        return ["Click **Allow…** above.", "In System Settings, switch on SayPill under **Accessibility**."]
+    }
+    var body: some View {
+        if !controller.appsAllowed {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Self.steps.indices, id: \.self) { i in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(i + 1)").font(.callout.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).frame(width: 14)
+                        Text(Self.steps[i]).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }.accessibilityElement(children: .combine)
+                }
+            }.padding(.vertical, 3)
+        }
+    }
+}
+
+struct PermissionRow: View {
+    let name: String, why: String, ok: Bool, ask: () -> Void
+    var body: some View {
+        LabeledContent {
+            if ok { Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green) } else { Button("Allow…", action: ask) }
+        } label: { Text(name); Text(why) }
+    }
+}
+
+struct LanguagePicker: View {
+    @ObservedObject var settings: Settings
+    var body: some View {
+        Picker("Language", selection: $settings.language) {
+            Text(SpokenLanguage.auto.label).tag(SpokenLanguage.auto)
+            Divider()
+            ForEach(settings.model.languages) { Text($0.label).tag($0) }
+        }
+    }
+}
+
+@MainActor func openSystemSettings(_ pane: String) { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:\(pane)")!) }

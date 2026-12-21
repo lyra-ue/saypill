@@ -1,0 +1,100 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+    private let controller = DictationController(settings: Settings())
+    private var bar: BarPanel?
+    private var status: NSStatusItem?
+    private var window: NSWindow?
+    private var setupWindow: NSWindow?
+    private var setup: SetupModel?
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        let me = NSRunningApplication.current
+        if let id = me.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0 != me }) {
+            NSApp.terminate(nil); return
+        }
+        NSApp.mainMenu = Self.editMenu()
+        bar = BarPanel(controller: controller, openSettings: { [weak self] in self?.openSettings() })
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "SayPill")
+        let menu = NSMenu(); menu.delegate = self; item.menu = menu
+        status = item
+        controller.activate()
+        let ready = controller.micAllowed && controller.appsAllowed && controller.settings.model.isInstalled
+        switch controller.settings.setup {
+        case .new where ready: controller.settings.setup = .done  // used SayPill before there was a setup
+        case .new, .started: openSetup()
+        case .done: if !ready { openSettings() }
+        }
+    }
+
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if controller.settings.setup == .done, setupWindow == nil { openSettings() } else { openSetup() }
+        return false
+    }
+
+    public func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let copyLast = NSMenuItem(title: "Copy Last Dictation", action: #selector(copyLastDictation), keyEquivalent: "")
+        if controller.settings.history.isEmpty { copyLast.action = nil }
+        let items = [copyLast, .separator(), NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","), .separator()]
+        for item in items { if !item.isSeparatorItem { item.target = self }; menu.addItem(item) }
+        menu.addItem(withTitle: "Quit SayPill", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @objc private func copyLastDictation() { if let last = controller.settings.history.first { copyToClipboard(last.text) } }
+
+    @objc private func openSettings() {
+        if window == nil {
+            let new = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(controller: controller, showSetup: { [weak self] in self?.openSetup(from: .permissions) })))
+            new.title = "SayPill"; new.styleMask = [.titled, .closable, .miniaturizable]; new.isReleasedWhenClosed = false
+            new.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]  // open where the user is, also over full-screen apps
+            new.center()
+            window = new
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func openSetup(from step: SetupModel.Step? = nil) {
+        if setupWindow == nil {
+            if controller.settings.setup == .new { controller.settings.setup = .started }
+            let model = SetupModel(controller: controller, from: step) { [weak self] in
+                self?.controller.settings.setup = .done
+                self?.setupWindow?.close()
+            }
+            let new = NSWindow(contentViewController: NSHostingController(rootView: SetupView(setup: model)))
+            new.title = "Set Up SayPill"; new.styleMask = [.titled, .closable, .miniaturizable]; new.isReleasedWhenClosed = false
+            new.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            new.delegate = self
+            new.center()
+            setupWindow = new; setup = model
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        setupWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Closing the setup must also switch off the microphone test.
+    public func windowWillClose(_ notification: Notification) {
+        guard notification.object as? NSWindow === setupWindow else { return }
+        setup?.stopListening()
+        setup = nil; setupWindow = nil
+    }
+
+    /// Menu bar apps have no menus, but text fields need these for Cmd+V and friends.
+    private static func editMenu() -> NSMenu {
+        let main = NSMenu(), appItem = NSMenuItem(), editItem = NSMenuItem(), app = NSMenu(), edit = NSMenu(title: "Edit")
+        app.addItem(withTitle: "Quit SayPill", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        appItem.submenu = app; editItem.submenu = edit
+        main.addItem(appItem); main.addItem(editItem)
+        return main
+    }
+}

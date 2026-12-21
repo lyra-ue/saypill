@@ -1,0 +1,282 @@
+import AppKit
+import AVFoundation
+import Testing
+@testable import SayPillKit
+
+private typealias A = HotkeyMachine.Action
+private let space: UInt16 = 49, esc: UInt16 = 53, leftArrow: UInt16 = 123
+
+@Suite struct HotkeyTests {
+    @Test func holdAndRelease() {
+        var m = HotkeyMachine()
+        #expect(m.trigger(down: true, at: 0) == [.begin])
+        #expect(m.trigger(down: true, at: 0.1) == [])
+        #expect(m.trigger(down: false, at: 2) == [.finish])
+        #expect(m.state == .idle)
+    }
+    @Test func singleTapDoesNothing() {
+        var m = HotkeyMachine()
+        _ = m.trigger(down: true, at: 0)
+        #expect(m.trigger(down: false, at: 0.1) == [.cancel])
+        #expect(m.trigger(down: true, at: 5) == [.begin])
+        #expect(m.trigger(down: false, at: 7) == [.finish])
+    }
+    @Test func doubleTapLocksUntilPressedAgain() {
+        var m = HotkeyMachine()
+        _ = m.trigger(down: true, at: 0); _ = m.trigger(down: false, at: 0.1)
+        #expect(m.trigger(down: true, at: 0.3) == [.begin, .lock])
+        #expect(m.trigger(down: false, at: 0.4) == [])
+        #expect(m.key(0, down: true).actions == [])          // typing while hands-free is fine
+        #expect(m.trigger(down: true, at: 9) == [.finish])
+        #expect(m.trigger(down: false, at: 9.1) == [])
+        #expect(m.trigger(down: true, at: 9.3) == [.begin])  // stopping is not half of a double tap
+    }
+    @Test func realisticDoubleTaps() {
+        for (press, gap) in [(0.05, 0.08), (0.15, 0.2), (0.3, 0.45)] {
+            var m = HotkeyMachine(), t = 100.0
+            #expect(m.trigger(down: true, at: t) == [.begin]); t += press
+            #expect(m.trigger(down: false, at: t) == [.cancel]); t += gap
+            #expect(m.trigger(down: true, at: t) == [.begin, .lock], "press \(press), gap \(gap)"); t += press
+            #expect(m.trigger(down: false, at: t) == [])
+            #expect(m.state == .locked); t += 60
+            #expect(m.trigger(down: true, at: t) == [.finish])
+        }
+    }
+    @Test func spaceLocksAndIsSwallowed() {
+        var m = HotkeyMachine()
+        _ = m.trigger(down: true, at: 0)
+        var r = m.key(space, down: true); #expect(r.actions == [.lock] && r.swallow)
+        r = m.key(space, down: true); #expect(r.actions == [] && r.swallow)      // key repeat
+        r = m.key(space, down: false); #expect(r.actions == [] && r.swallow)
+        #expect(m.trigger(down: false, at: 1) == [])
+        r = m.key(space, down: true); #expect(r.actions == [] && !r.swallow)     // typing while hands-free
+        #expect(m.trigger(down: true, at: 3) == [.finish])
+    }
+    @Test func escapeDiscardsAndIsSwallowedOnlyWhileRecording() {
+        var m = HotkeyMachine()
+        var r = m.key(esc, down: true); #expect(r.actions == [] && !r.swallow)
+        _ = m.trigger(down: true, at: 0)
+        r = m.key(esc, down: true); #expect(r.actions == [.cancel] && r.swallow)
+        r = m.key(esc, down: false); #expect(r.swallow)
+        #expect(m.trigger(down: false, at: 2) == [])
+        r = m.key(esc, down: true); #expect(!r.swallow)
+    }
+    @Test func otherShortcutsDiscardButStillWork() {
+        var m = HotkeyMachine()
+        _ = m.trigger(down: true, at: 0)
+        let r = m.key(leftArrow, down: true); #expect(r.actions == [.cancel] && !r.swallow)
+        #expect(m.trigger(down: false, at: 2) == [])
+    }
+    /// What a MacBook keyboard really sends for two taps of Fn, with the timing from a real log.
+    @Test func realFnDoubleTapLocksAndStaysHidden() {
+        let monitor = HotkeyMonitor(trigger: .fn), fn = CGEventFlags.maskSecondaryFn.rawValue
+        var actions: [A] = []
+        func send(_ type: CGEventType, _ code: Int64, _ flags: UInt64, _ t: Double) {
+            let r = monitor.process(type, code: code, flags: flags, at: t)
+            actions += r.actions; #expect(r.swallow, "macOS must not see code \(code) at \(t)")
+        }
+        for t in [10.0, 10.142] {
+            send(.flagsChanged, 63, fn, t); send(.keyDown, 179, fn, t + 0.001)
+            send(.flagsChanged, 63, 0, t + 0.083); send(.keyUp, 179, 0, t + 0.084)
+        }
+        #expect(actions == [.begin, .cancel, .begin, .lock])
+        send(.flagsChanged, 63, fn, 40)
+        #expect(actions.last == .finish)
+    }
+    @Test func otherKeysStayUntouched() {
+        let option = HotkeyMonitor(trigger: .rightOption)
+        #expect(!option.process(.flagsChanged, code: 63, flags: CGEventFlags.maskSecondaryFn.rawValue, at: 1).swallow)
+        #expect(!option.process(.flagsChanged, code: 61, flags: 0x40, at: 2).swallow)
+        #expect(!HotkeyMonitor(trigger: .fn).process(.keyDown, code: 0, flags: 0, at: 1).swallow)
+    }
+    @Test func clickingTheBar() {
+        var m = HotkeyMachine()
+        #expect(m.click() == [.begin, .lock]); #expect(m.click() == [.finish]); #expect(m.state == .idle)
+    }
+}
+
+@Suite struct SegmenterTests {
+    @Test func cutsAtThePause() {
+        var audio = [Float](repeating: 0.2, count: 29 * 16_000)
+        for i in (22 * 16_000)..<(22 * 16_000 + 4_800) { audio[i] = 0 }
+        let cut = Segmenter.cutPoint(in: audio)!
+        #expect((22 * 16_000...22 * 16_000 + 4_800).contains(cut))
+        #expect(Segmenter.cutPoint(in: Array(audio.prefix(20 * 16_000))) == nil)
+    }
+    @Test func silence() { #expect(Segmenter.isSilent([0, 0.0005])); #expect(!Segmenter.isSilent([0, 0.05])) }
+}
+
+@Suite struct TextTests {
+    @Test func corrections() {
+        let rules = [Correction(heard: "Akme", write: "ACME"), Correction(heard: "pulver  quest", write: "Pull Request"), Correction(heard: "", write: "x"), Correction(heard: "cost", write: "$1 \\n")]
+        #expect(TextRules.apply(rules, to: "akme, Akmer und Akme.") == "ACME, Akmer und ACME.")
+        #expect(TextRules.apply(rules, to: "den Pulver Quest") == "den Pull Request")
+        #expect(TextRules.apply(rules, to: "the cost") == "the $1 \\n")
+        #expect(TextRules.apply([Correction(heard: "über", write: "ueber")], to: "darüber über") == "darüber ueber")
+    }
+    @Test func fillers() {
+        #expect(TextRules.removeFillers("Um, so can we, uh, meet?") == "So can we meet?")
+        #expect(TextRules.removeFillers("Hmm, I think we should uh move it. Uh, tomorrow.") == "I think we should move it. Tomorrow.")
+        #expect(TextRules.removeFillers("Wir treffen uns um acht, ähm, am Bahnhof.") == "Wir treffen uns um acht am Bahnhof.")
+        #expect(TextRules.removeFillers("Huh, the drum, is Uhland") == "Huh, the drum, is Uhland")
+    }
+    @Test func chineseAndJapaneseGetNoSpaces() {
+        #expect(TextRules.join("今日は。", "明日") == "今日は。明日"); #expect(TextRules.join("안녕", "하세요") == "안녕 하세요")
+        #expect(!TextRules.needsSpace(after: "(", before: "a") && TextRules.needsSpace(after: ".", before: "A") && !TextRules.needsSpace(after: nil, before: "a"))
+    }
+    @Test func joining() { #expect(TextRules.join("a. ", " b") == "a. b"); #expect(TextRules.join("", "b") == "b") }
+}
+
+@Suite @MainActor struct ClipboardTests {
+    @Test func givesBackWhatWasThere() {
+        let board = NSPasteboard.withUniqueName(); defer { board.releaseGlobally() }
+        let item = NSPasteboardItem()
+        item.setString("old", forType: .string); item.setData(Data([1, 2, 3]), forType: .png)
+        board.clearContents(); board.writeObjects([item])
+        let loan = ClipboardLoan("new", on: board)
+        #expect(!loan.wasRead)
+        #expect(board.string(forType: .string) == "new")
+        #expect(loan.wasRead)
+        loan.giveBack()
+        #expect(board.string(forType: .string) == "old"); #expect(board.data(forType: .png) == Data([1, 2, 3]))
+    }
+    @Test func leavesNewerCopiesAlone() {
+        let board = NSPasteboard.withUniqueName(); defer { board.releaseGlobally() }
+        let loan = ClipboardLoan("new", on: board)
+        #expect(loan.isCurrent)
+        board.clearContents(); board.setString("copied since", forType: .string)
+        #expect(!loan.isCurrent && !loan.wasRead)
+        loan.giveBack()
+        #expect(board.string(forType: .string) == "copied since")
+    }
+}
+
+@Suite struct FocusTests {
+    @Test func classifies() {
+        #expect(Focus.classify(role: "AXTextArea", acceptsText: false) == .text)
+        #expect(Focus.classify(role: "AXGroup", acceptsText: true) == .text)
+        #expect(Focus.classify(role: "AXButton", acceptsText: false) == .notText)
+        #expect(Focus.classify(role: "AXOutline", acceptsText: false) == .notText)
+        for unclear in ["AXWebArea", "AXGroup", "AXCell", nil] { #expect(Focus.classify(role: unclear, acceptsText: false) == .unknown) }
+    }
+}
+
+@Suite struct AudioTests {
+    @Test func averagesChannels() {
+        let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 3)!
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: false, channelLayout: layout)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2)!
+        buffer.frameLength = 2
+        for c in 0..<3 { for i in 0..<2 { buffer.floatChannelData![c][i] = Float(c) * 0.3 } }
+        let mono = AudioRecorder.mono(buffer)!
+        #expect(abs(mono.floatChannelData![0][1] - 0.3) < 0.0001)
+        #expect(mono.format.channelCount == 1)
+    }
+}
+
+@Suite @MainActor struct SettingsTests {
+    @Test func survivesARestart() throws {
+        let name = "saypill-test-\(UUID())", store = UserDefaults(suiteName: name)!
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { store.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: folder) }
+        let a = Settings(store: store, folder: folder)
+        #expect(a.trigger == .fn && a.modelID == "nano" && a.idleMinutes == 5)
+        a.trigger = .rightOption; a.idleMinutes = 0; a.corrections = [Correction(heard: "x", write: "y")]
+        for i in 0..<205 { a.remember("t\(i)") }
+        let b = Settings(store: store, folder: folder)
+        #expect(b.trigger == .rightOption && b.idleMinutes == 0 && b.corrections.first?.write == "y")
+        #expect(b.history.count == 200 && b.history[0].text == "t204")
+        b.keepHistory = false
+        #expect(Settings(store: store, folder: folder).history.isEmpty)
+    }
+}
+
+@Suite @MainActor struct SetupTests {
+    private func fresh(_ body: (Settings, UserDefaults, URL) throws -> Void) throws {
+        let name = "saypill-setup-\(UUID())", store = UserDefaults(suiteName: name)!, folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { store.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: folder) }
+        try body(Settings(store: store, folder: folder), store, folder)
+    }
+    @Test func newUsersStartClean() throws {
+        try fresh { settings, store, folder in
+            #expect(settings.corrections.isEmpty && settings.history.isEmpty && settings.setup == .new && settings.language == .auto)
+            settings.setup = .done
+            #expect(Settings(store: store, folder: folder).setup == .done)
+        }
+    }
+    @Test func smallMacsFreeTheMemorySooner() throws {
+        try fresh { _, store, folder in
+            #expect(Settings(store: store, folder: folder, memory: 8 << 30).idleMinutes == 1)
+            #expect(Settings(store: store, folder: folder, memory: 16 << 30).idleMinutes == 5)
+        }
+    }
+    @Test func continuesWhereSomethingIsMissing() {
+        #expect(SetupModel.firstOpen(allowed: false, installed: true) == .permissions)
+        #expect(SetupModel.firstOpen(allowed: true, installed: false) == .model)
+        #expect(SetupModel.firstOpen(allowed: true, installed: true) == .microphone)
+    }
+    @Test func blocksOnlyWhatIsRequired() {
+        func can(_ s: SetupModel.Step, _ a: Bool, _ i: Bool, _ d: Bool) -> Bool { SetupModel.canContinue(s, allowed: a, installed: i, downloading: d) }
+        #expect(!can(.permissions, false, true, false) && can(.permissions, true, false, false))
+        #expect(!can(.model, true, false, false) && can(.model, true, false, true) && can(.model, true, true, false))
+        #expect(can(.microphone, true, false, true) && can(.practice, true, true, false))
+    }
+    @Test func walksThroughAndFinishes() throws {
+        try fresh { settings, _, _ in
+            let controller = DictationController(settings: settings)
+            controller.micAllowed = false; controller.appsAllowed = true
+            var finished = false
+            let setup = SetupModel(controller: controller, from: .permissions) { finished = true }
+            setup.next(); #expect(setup.step == .permissions, "needs both permissions")
+            controller.micAllowed = true
+            setup.next(); #expect(setup.step == .model)
+            controller.downloads[settings.modelID] = 0.2
+            setup.next(); #expect(setup.step == .microphone)
+            setup.next(); #expect(setup.step == .practice && !finished)
+            setup.back(); #expect(setup.step == .microphone)
+            setup.next(); setup.next(); #expect(finished)
+        }
+    }
+    @Test func hearsAVoiceButNotSilenceOrAClick() throws {
+        try fresh { settings, _, _ in
+            let setup = SetupModel(controller: DictationController(settings: settings), from: .microphone)
+            for _ in 0..<100 { setup.hear(0.02) }
+            setup.hear(0.9); setup.hear(0.8); #expect(!setup.heard)
+            for _ in 0..<6 { setup.hear(0.4) }
+            #expect(setup.heard)
+        }
+    }
+    @Test func practiceBoxGetsTheText() {
+        let box = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 50))
+        Inserter.type("Hello there.", into: box); Inserter.type("How are you?", into: box)
+        #expect(box.string == "Hello there. How are you?")
+        box.setSelectedRange(NSRange(location: 0, length: 5)); Inserter.type("Hi", into: box)
+        #expect(box.string == "Hi there. How are you?")
+    }
+    @Test func languageFitsTheModel() throws {
+        #expect(SpeechModel.with(id: "nano").languages.count == 14 && SpeechModel.with(id: "parakeet-ultra-coreml").languages.count == 25)
+        #expect(SpokenLanguage.allCases.allSatisfy { $0 == .auto || $0.label.count > 2 })
+        try fresh { settings, _, _ in
+            settings.language = .ja; settings.modelID = "parakeet-ultra-coreml"; #expect(settings.language == .auto)
+            settings.language = .de; settings.modelID = "nano"; #expect(settings.language == .de)
+        }
+    }
+}
+
+@Suite struct CreditTests {
+    /// Every speech model and every package SayPill uses must be credited on the About page.
+    @Test func everythingIsCredited() throws {
+        for model in SpeechModel.all { #expect(Credit.all.contains { $0.name == model.name }, "\(model.name)") }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let package = try String(contentsOf: root.appendingPathComponent("Package.swift"), encoding: .utf8)
+        #expect(package.components(separatedBy: ".package(").count - 1 == 1, "a new package needs a credit")
+        let license = try String(contentsOf: root.appendingPathComponent("Licenses/Apache-2.0.txt"), encoding: .utf8)
+        #expect(license.contains("Apache License") && license.contains("Version 2.0"))
+        let own = try String(contentsOf: root.appendingPathComponent("LICENSE.md"), encoding: .utf8), notice = try String(contentsOf: root.appendingPathComponent("NOTICE.md"), encoding: .utf8)
+        #expect(own.hasPrefix("# PolyForm Shield License 1.0.0") && own.contains(Links.license.absoluteString))
+        #expect(notice.hasPrefix("Required Notice: Copyright 2026 Universal Everything GmbH"))
+        for credit in Credit.all { #expect(notice.contains(credit.name) && notice.contains(credit.source.absoluteString), "\(credit.name)") }
+    }
+}

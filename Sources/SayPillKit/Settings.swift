@@ -1,0 +1,75 @@
+import Foundation
+import ServiceManagement
+
+public struct HistoryEntry: Codable, Identifiable, Sendable { public var id = UUID(); public var date: Date; public var text: String }
+
+@MainActor
+public final class Settings: ObservableObject {
+    private let store: UserDefaults
+    private let historyFile: URL
+
+    @Published public var trigger: TriggerKey { didSet { store.set(trigger.rawValue, forKey: "trigger") } }
+    @Published public var language: SpokenLanguage { didSet { store.set(language.rawValue, forKey: "language") } }
+    @Published public var modelID: String {
+        didSet {
+            store.set(modelID, forKey: "model")
+            if !model.languages.contains(language) { language = .auto }
+        }
+    }
+    @Published public var showBar: Bool { didSet { store.set(showBar, forKey: "showBar") } }
+    /// Paragraphs, greeting and sign-off on their own lines.
+    @Published public var formatting: Bool { didSet { store.set(formatting, forKey: "formatting") } }
+    @Published public var sounds: Bool { didSet { store.set(sounds, forKey: "sounds") } }
+    /// Minutes without dictation before the model leaves memory. 0 keeps it loaded.
+    @Published public var idleMinutes: Int { didSet { store.set(idleMinutes, forKey: "idleMinutes") } }
+    @Published public var corrections: [Correction] { didSet { store.set(try? JSONEncoder().encode(corrections), forKey: "corrections") } }
+    @Published public var keepHistory: Bool { didSet { store.set(keepHistory, forKey: "keepHistory"); if !keepHistory { history = [] } } }
+    @Published public var history: [HistoryEntry] { didSet { saveHistory() } }
+
+    /// How far the first-start setup got.
+    public enum SetupState: String { case new, started, done }
+    @Published public var setup: SetupState { didSet { store.set(setup.rawValue, forKey: "setup") } }
+
+    public init(store: UserDefaults = .standard, folder: URL = AppFolder.url, memory: UInt64 = ProcessInfo.processInfo.physicalMemory) {
+        self.store = store
+        historyFile = folder.appendingPathComponent("history.json")
+        store.register(defaults: ["showBar": true, "sounds": false, "idleMinutes": memory <= 8 << 30 ? 1 : 5, "keepHistory": true, "formatting": true])
+        setup = SetupState(rawValue: store.string(forKey: "setup") ?? "") ?? .new
+        trigger = TriggerKey(rawValue: store.string(forKey: "trigger") ?? "") ?? .fn
+        language = SpokenLanguage(rawValue: store.string(forKey: "language") ?? "") ?? .auto
+        modelID = SpeechModel.with(id: store.string(forKey: "model") ?? "").id
+        showBar = store.bool(forKey: "showBar")
+        formatting = store.bool(forKey: "formatting")
+        sounds = store.bool(forKey: "sounds")
+        idleMinutes = store.integer(forKey: "idleMinutes")
+        corrections = store.data(forKey: "corrections").flatMap { try? JSONDecoder().decode([Correction].self, from: $0) }
+            ?? []
+        keepHistory = store.bool(forKey: "keepHistory")
+        history = (try? Data(contentsOf: historyFile)).flatMap { try? JSONDecoder().decode([HistoryEntry].self, from: $0) } ?? []
+    }
+
+    public var model: SpeechModel { SpeechModel.with(id: modelID) }
+    var idleLimit: Duration? { idleMinutes == 0 ? nil : .seconds(idleMinutes * 60) }
+
+    func remember(_ text: String) {
+        guard keepHistory else { return }
+        history = Array(([HistoryEntry(date: Date(), text: text)] + history).prefix(200))
+    }
+
+    private func saveHistory() {
+        if history.isEmpty { try? FileManager.default.removeItem(at: historyFile); return }
+        try? JSONEncoder().encode(history).write(to: historyFile, options: [.atomic, .completeFileProtection])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: historyFile.path)
+        var file = historyFile, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? file.setResourceValues(values)
+    }
+
+    var openAtLogin: Bool {
+        get { SMAppService.mainApp.status == .enabled }
+        set {
+            objectWillChange.send()
+            if newValue { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
+        }
+    }
+}

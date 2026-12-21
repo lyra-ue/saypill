@@ -1,0 +1,135 @@
+import AppKit
+import Darwin
+import FluidAudio
+import SwiftUI
+
+/// Used by the saypill-dev command only.
+public enum DevTools {
+    /// App plus Neural Engine memory, in MB.
+    static func memory() -> Int {
+        var info = rusage_info_v6()
+        _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V6, $0) } }
+        return Int((info.ri_phys_footprint + info.ri_neural_footprint) / 1_048_576)
+    }
+
+    /// Transcribes a folder of clips through the same code path as the app, then checks that memory is released.
+    public static func clips(_ folder: URL, model id: String) async throws {
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "wav" }.sorted { $0.path < $1.path }
+        let host = EngineHost(), model = SpeechModel.with(id: id), converter = AudioConverter()
+        print("start: \(memory()) MB")
+        var t = Date()
+        try await host.prepare(model)
+        print(String(format: "load: %.2f s, %d MB", Date().timeIntervalSince(t), memory()))
+        var all: [Float] = []
+        for file in files {
+            let audio = try converter.resampleAudioFile(file)
+            all += audio + [Float](repeating: 0, count: 8_000)
+            t = Date()
+            let text = try await host.transcribe(audio, with: model, language: .auto)
+            print(String(format: "%4.0f ms  ", Date().timeIntervalSince(t) * 1000) + text)
+        }
+        while all.count < 75 * 16_000 { all += all }
+        var pieces = 0, text = ""
+        t = Date()
+        while let cut = Segmenter.cutPoint(in: all) {
+            text = TextRules.join(text, try await host.transcribe(Array(all.prefix(cut)), with: model, language: .auto)); all.removeFirst(cut); pieces += 1
+        }
+        text = TextRules.join(text, try await host.transcribe(all, with: model, language: .auto))
+        print(String(format: "long dictation: %d pieces, %.2f s\n  %@", pieces + 1, Date().timeIntervalSince(t), text))
+        print("in use: \(memory()) MB")
+        await host.setIdleLimit(.seconds(1))
+        try await Task.sleep(for: .seconds(3))
+        print("after idle limit: loaded=\(await host.isLoaded), \(memory()) MB")
+        t = Date()
+        try await host.prepare(model)
+        print(String(format: "reload: %.2f s, %d MB", Date().timeIntervalSince(t), memory()))
+    }
+
+    /// Lays out each line of a file as an email and as a long dictation, with the real language model.
+    public static func layout(_ file: URL) async throws {
+        for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map(String.init) {
+            for place in [Place.email, .text] {
+                let t = Date(), out = await TextLayout.format(line, for: place)
+                print("=== \(place), \(Int(Date().timeIntervalSince(t) * 1000)) ms\(out == line ? ", unchanged" : "\n" + out)\n")
+            }
+        }
+    }
+
+    /// Lends text to the real clipboard without pasting: nothing on this Mac should ask for it. Gives the clipboard back.
+    @MainActor public static func clipboard() async throws {
+        let loan = ClipboardLoan("SayPill clipboard test", on: .general)
+        try await Task.sleep(for: .seconds(1.5))
+        print("read without a paste: \(loan.wasRead), still ours: \(loan.isCurrent)")
+        let task = Process(), pipe = Pipe()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/pbpaste"); task.standardOutput = pipe
+        try task.run()
+        while task.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+        let got = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        print("another app got the text: \(got == "SayPill clipboard test"), noticed: \(loan.wasRead)")
+        loan.giveBack()
+    }
+
+    /// Prints each clip's waveform as text, one character per 0.1 s.
+    public static func waveforms(_ folder: URL) throws {
+        let marks = Array(" .:-=+*#%@"), converter = AudioConverter()
+        for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter({ $0.pathExtension == "wav" }).sorted(by: { $0.path < $1.path }) {
+            let audio = try converter.resampleAudioFile(file)
+            var scale = LevelScale()
+            let line = stride(from: 0, to: audio.count - 1600, by: 1600).map { marks[min(9, Int(scale.level(Array(audio[$0..<($0 + 1600)])) * 10))] }
+            print(file.lastPathComponent.padding(toLength: 20, withPad: " ", startingAt: 0), "|" + String(line) + "|")
+        }
+    }
+
+    @MainActor public static func render(to folder: URL) throws {
+        let name = "saypill-render", store = UserDefaults(suiteName: name)!, temp = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { store.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: temp) }
+        let settings = Settings(store: store, folder: temp), controller = DictationController(settings: settings)
+        settings.history = [HistoryEntry(date: Date(), text: "Sounds good, let’s do it tomorrow morning.")]
+        for v in [0.1, 0.3, 0.7, 0.9, 0.5, 0.2, 0.4, 0.8, 1, 0.6, 0.3, 0.5, 0.2, 0.1] as [Float] { controller.meter.push(v) }
+        let phases: [(String, DictationController.Phase)] = [("idle", .idle), ("hold", .recording(handsFree: false)), ("handsfree", .recording(handsFree: true)),
+            ("working", .working), ("preparing", .preparing), ("message", .message("Password entry is active, so nothing was typed")),
+            ("paste", .pasteYourself("No text field. Select one and press")), ("allow", .pasteYourself("SayPill needs access. For now, press"))]
+        let sheet = VStack(spacing: 14) {
+            ForEach(phases, id: \.0) { item in
+                let c = { () -> DictationController in let c = DictationController(settings: settings); if case .pasteYourself = item.1 { c.show(item.1, seconds: 7) } else { c.phase = item.1 }; controller.meter.levels.forEach(c.meter.push); return c }()
+                BarView(controller: c)
+            }
+        }.padding(24).background(LinearGradient(colors: [.white, .blue.opacity(0.5)], startPoint: .leading, endPoint: .trailing))
+        try save(sheet, folder.appendingPathComponent("bar.png"))
+        let idle = HStack(spacing: 0) {
+            ForEach([Color.white, Color(white: 0.5), Color(white: 0.12), .black, .blue], id: \.self) { BarView(controller: DictationController(settings: settings)).padding(14).background($0) }
+        }
+        try save(idle, folder.appendingPathComponent("idle.png"))
+        controller.micAllowed = true; controller.appsAllowed = false
+        for page in SettingsView.Page.allCases { try save(SettingsView(controller: controller, page: page), folder.appendingPathComponent("settings-\(page.rawValue).png")) }
+        for step in SetupModel.Step.allCases {
+            let setup = SetupModel(controller: controller, from: step)
+            if step == .microphone { setup.heard = true; for v in [0.1, 0.4, 0.8, 0.5, 0.2, 0.6, 0.9, 0.4, 0.2] as [Float] { setup.meter.push(v) } }
+            if step == .practice { controller.practiced = [.hold] }
+            try save(SetupView(setup: setup), folder.appendingPathComponent("setup-\(step.rawValue + 1).png"))
+        }
+        try save(icon, folder.appendingPathComponent("icon.png"))
+    }
+
+    @MainActor private static func save(_ view: some View, _ url: URL) throws {
+        let host = NSHostingView(rootView: view)
+        host.frame = CGRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = host; window.backgroundColor = .clear; window.isOpaque = false
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        let image = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: image)
+        try image.representation(using: .png, properties: [:])!.write(to: url)
+    }
+
+    @MainActor private static var icon: some View {
+        let heights: [CGFloat] = [70, 150, 250, 180, 310, 210, 120, 60]
+        return ZStack {
+            RoundedRectangle(cornerRadius: 92, style: .continuous).fill(LinearGradient(colors: [Color(white: 0.24), Color(white: 0.06)], startPoint: .top, endPoint: .bottom))
+                .frame(width: 412, height: 412)
+            HStack(spacing: 16) { ForEach(heights.indices, id: \.self) { i in Capsule().fill(.white).frame(width: 22, height: heights[i] * 0.8) } }
+        }.frame(width: 512, height: 512)
+    }
+}
