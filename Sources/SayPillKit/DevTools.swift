@@ -102,7 +102,8 @@ public enum DevTools {
         }
         try save(idle, folder.appendingPathComponent("idle.png"))
         controller.micAllowed = true; controller.appsAllowed = false
-        for page in SettingsView.Page.allCases { try save(SettingsView(controller: controller, page: page), folder.appendingPathComponent("settings-\(page.rawValue).png")) }
+        let updates = Updates(info: ["SUFeedURL": "", "SUPublicEDKey": ""], start: false)
+        for page in SettingsView.Page.allCases { try save(SettingsView(controller: controller, updates: updates, page: page), folder.appendingPathComponent("settings-\(page.rawValue).png")) }
         for step in SetupModel.Step.allCases {
             let setup = SetupModel(controller: controller, from: step)
             if step == .microphone { setup.heard = true; for v in [0.1, 0.4, 0.8, 0.5, 0.2, 0.6, 0.9, 0.4, 0.2] as [Float] { setup.meter.push(v) } }

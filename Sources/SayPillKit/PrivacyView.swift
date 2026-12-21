@@ -13,7 +13,7 @@ struct PrivacyView: View {
             Section {
                 fact("lock.fill", "Everything runs on this Mac", "Your voice becomes text on this Mac. SayPill has no account, no server, no tracking and no ads.")
                 fact("waveform", "Sound is never saved", "It stays in memory while you dictate and is then dropped.")
-                fact("network", "Online only for speech models", "SayPill connects to huggingface.co when you download a model, and at no other time. Your voice and text are never part of that.")
+                fact("network", "Online only for downloads", "SayPill connects to huggingface.co when you download a speech model, and asks saypill.universaleverything.io once a day whether there’s an update, which it gets from GitHub. Your voice and text are never part of that. You can turn off the daily check under General.")
             }
             Section("What SayPill looks at") {
                 fact("keyboard", "Keys", "To notice the dictation key, Space and Esc. What you type is never stored.")

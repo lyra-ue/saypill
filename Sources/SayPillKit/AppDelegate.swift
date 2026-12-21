@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let controller = DictationController(settings: Settings())
+    private lazy var updates = Updates(isBusy: { [controller] in controller.phase != .idle })
     private var bar: BarPanel?
     private var status: NSStatusItem?
     private var window: NSWindow?
@@ -22,6 +23,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         let menu = NSMenu(); menu.delegate = self; item.menu = menu
         status = item
         controller.activate()
+        _ = updates  // starts the daily check
         let ready = controller.micAllowed && controller.appsAllowed && controller.settings.model.isInstalled
         switch controller.settings.setup {
         case .new where ready: controller.settings.setup = .done  // used SayPill before there was a setup
@@ -39,6 +41,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
         menu.removeAllItems()
         let copyLast = NSMenuItem(title: "Copy Last Dictation", action: #selector(copyLastDictation), keyEquivalent: "")
         if controller.settings.history.isEmpty { copyLast.action = nil }
+        if let version = updates.waiting {
+            let update = NSMenuItem(title: "Update to SayPill \(version)…", action: #selector(Updates.check), keyEquivalent: "")
+            update.target = updates; menu.addItem(update); menu.addItem(.separator())
+        }
         let items = [copyLast, .separator(), NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","), .separator()]
         for item in items { if !item.isSeparatorItem { item.target = self }; menu.addItem(item) }
         menu.addItem(withTitle: "Quit SayPill", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -48,7 +54,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
 
     @objc private func openSettings() {
         if window == nil {
-            let new = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(controller: controller, showSetup: { [weak self] in self?.openSetup(from: .permissions) })))
+            let new = NSWindow(contentViewController: NSHostingController(rootView: SettingsView(controller: controller, updates: updates, showSetup: { [weak self] in self?.openSetup(from: .permissions) })))
             new.title = "SayPill"; new.styleMask = [.titled, .closable, .miniaturizable]; new.isReleasedWhenClosed = false
             new.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]  // open where the user is, also over full-screen apps
             new.center()

@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Sparkle
 import Testing
 @testable import SayPillKit
 
@@ -265,13 +266,27 @@ private let space: UInt16 = 49, esc: UInt16 = 53, leftArrow: UInt16 = 123
     }
 }
 
+@Suite @MainActor struct UpdateTests {
+    /// Someone's own build must never replace itself with the published app.
+    @Test func ownBuildsNeverLookForUpdates() {
+        #expect(!Updates(info: nil).isAvailable)
+        #expect(!Updates(info: ["SUFeedURL": "https://example.com/appcast.xml"]).isAvailable)
+        #expect(!Updates().isAvailable)
+        #expect(Updates(info: ["SUFeedURL": "https://example.com/appcast.xml", "SUPublicEDKey": "key"], start: false).isAvailable)
+    }
+    @Test func dictationIsNotInterrupted() {
+        #expect(!Updates(info: nil, isBusy: { true }).standardUserDriverShouldHandleShowingScheduledUpdate(.empty(), andInImmediateFocus: true))
+        #expect(Updates(info: nil, isBusy: { false }).standardUserDriverShouldHandleShowingScheduledUpdate(.empty(), andInImmediateFocus: false))
+    }
+}
+
 @Suite struct CreditTests {
     /// Every speech model and every package SayPill uses must be credited on the About page.
     @Test func everythingIsCredited() throws {
         for model in SpeechModel.all { #expect(Credit.all.contains { $0.name == model.name }, "\(model.name)") }
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let package = try String(contentsOf: root.appendingPathComponent("Package.swift"), encoding: .utf8)
-        #expect(package.components(separatedBy: ".package(").count - 1 == 1, "a new package needs a credit")
+        #expect(package.components(separatedBy: ".package(").count - 1 == 2, "a new package needs a credit")
         let license = try String(contentsOf: root.appendingPathComponent("Licenses/Apache-2.0.txt"), encoding: .utf8)
         #expect(license.contains("Apache License") && license.contains("Version 2.0"))
         let own = try String(contentsOf: root.appendingPathComponent("LICENSE.md"), encoding: .utf8), notice = try String(contentsOf: root.appendingPathComponent("NOTICE.md"), encoding: .utf8)

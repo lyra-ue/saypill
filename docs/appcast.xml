@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+<channel><title>SayPill</title>
+<item>
+<title>SayPill 0.1.2</title>
+<pubDate>Mon, 21 Dec 2026 23:00:01 +0000</pubDate>
+<sparkle:version>3</sparkle:version>
+<sparkle:shortVersionString>0.1.2</sparkle:shortVersionString>
+<sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+<description sparkle:format="markdown"><![CDATA[- SayPill now looks for updates once a day and installs them when you say so. You can turn this off in the settings.]]></description>
+<enclosure url="https://github.com/universal-everything/saypill/releases/download/v0.1.2/SayPill.dmg" type="application/octet-stream" sparkle:edSignature="bsFkicVvv1OVVOXsd8KGCIb8kYaWFa/0TtkjCbPY/luyMV0eMPU86APUBwXh31Co/RVCTV+GCjfIRN2QJwYpCQ==" length="7340027" />
+</item>
+</channel>
+</rss>

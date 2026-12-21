@@ -1,0 +1,1 @@
+- SayPill now looks for updates once a day and installs them when you say so. You can turn this off in the settings.

@@ -4,10 +4,12 @@ public struct SettingsView: View {
     public enum Page: String, CaseIterable { case general = "General", models = "Models", corrections = "Corrections", history = "History", privacy = "Privacy", about = "About" }
     @ObservedObject var controller: DictationController
     @ObservedObject var settings: Settings
+    @ObservedObject var updates: Updates
     var showSetup: () -> Void
     @State private var page: Page
 
-    public init(controller: DictationController, page: Page = .general, showSetup: @escaping () -> Void = {}) {
+    init(controller: DictationController, updates: Updates? = nil, page: Page = .general, showSetup: @escaping () -> Void = {}) {
+        self.updates = updates ?? Updates(info: nil)
         self.controller = controller; settings = controller.settings; _page = State(initialValue: page); self.showSetup = showSetup
     }
 
@@ -60,6 +62,13 @@ public struct SettingsView: View {
                 }
                 Toggle("Play sounds", isOn: $settings.sounds)
                 Toggle("Open at login", isOn: Binding(get: { settings.openAtLogin }, set: { settings.openAtLogin = $0 }))
+                if updates.isAvailable {
+                    Toggle(isOn: Binding(get: { updates.automatic }, set: { updates.automatic = $0 })) {
+                        Text("Look for updates once a day")
+                        Text("Only asks whether there’s a new version. You decide when to install it.")
+                    }
+                    Button(updates.waiting.map { "Update to SayPill \($0)…" } ?? "Check for Updates Now…", action: updates.check)
+                }
                 Button("Show Setup Again…", action: showSetup)
             }
         }.formStyle(.grouped)

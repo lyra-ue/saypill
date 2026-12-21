@@ -11,6 +11,8 @@ struct Credit: Identifiable {
     static let all = [
         Credit(name: "FluidAudio", by: "FluidInference", use: "Runs the speech models. Included unchanged.", license: "Apache 2.0",
                source: URL(string: "https://github.com/FluidInference/FluidAudio")!, licenseURL: apache),
+        Credit(name: "Sparkle", by: "Andy Matuschak, the Sparkle Project and contributors", use: "Finds and installs updates. Included unchanged, without its two sandbox helpers.", license: "MIT and others",
+               source: URL(string: "https://github.com/sparkle-project/Sparkle")!, licenseURL: URL(string: "https://github.com/sparkle-project/Sparkle/blob/2.11.0/LICENSE")!),
         Credit(name: "Cohere Transcribe 2.0 Nano", by: "Cohere and Cohere Labs", use: "Speech model, downloaded when you choose it. Converted to Core ML by FluidInference.", license: "Apache 2.0",
                source: URL(string: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano")!, licenseURL: apache),
         Credit(name: "Parakeet Ultra", by: "Moondream, based on Parakeet TDT 0.6B v3 by NVIDIA", use: "Speech model, downloaded when you choose it. Converted to Core ML by FluidInference.", license: "CC BY 4.0",
