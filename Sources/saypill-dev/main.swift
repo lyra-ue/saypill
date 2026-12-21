@@ -8,6 +8,9 @@ let folder = URL(fileURLWithPath: args[2])
 if args[1] == "render" {
     NSApplication.shared.setActivationPolicy(.prohibited)
     try DevTools.render(to: folder)
+} else if args[1] == "screenshots" {
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    try Screenshots.make(in: folder, icon: URL(fileURLWithPath: "Icon.icns"))
 } else if args[1] == "waveforms" {
     try DevTools.waveforms(folder)
 } else if args[1] == "layout" {

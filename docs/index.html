@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SayPill: free, private dictation for Mac</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Hold Fn, talk, let go: your words appear at the cursor in any Mac app. SayPill is free and runs entirely on your Mac.">
+<meta property="og:title" content="SayPill"><meta property="og:description" content="Free dictation that stays on your Mac.">
+<meta property="og:image" content="https://saypill.universaleverything.io/dictation.jpg"><meta property="og:url" content="https://saypill.universaleverything.io/">
+<link rel="icon" href="icon.png"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><a class="logo" href="./"><img src="icon.png" alt="">SayPill</a><nav><a href="#privacy">Privacy</a> &nbsp; <a href="#setup">Setup</a> &nbsp; <a href="https://github.com/universal-everything/saypill">Source code</a></nav></header>
+<main>
+<section class="band hero"><div class="in">
+<div>
+<h1>Free dictation that stays on your Mac</h1>
+<p>Hold Fn, talk, let go. Your words appear at the cursor, in any app, neatly formatted. Your voice never leaves your Mac.</p>
+<a class="get" href="https://github.com/universal-everything/saypill/releases/latest/download/SayPill.dmg">Download for Mac</a>
+<p class="small">Free. For macOS 14 or later, made for Macs with Apple silicon. 6 MB, plus a speech model of 455 MB on first start.</p>
+</div>
+<div class="demo">
+<div class="mail"><b>New Message</b><p>Hi Anna,
+
+Thanks for the draft. I like the new structure, and the second chapter is much clearer now.
+
+On another topic, the office is closed on Friday. Could you move your meetings to Thursday?
+
+Best regards,
+Tom</p></div>
+<div class="pill" role="img" aria-label="The SayPill pill while recording"><span class="dot">✕</span><span class="wave"></span><span class="dot stop"><svg width="11" height="11"><rect width="11" height="11" rx="2" fill="#fff"/></svg></span></div>
+</div>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>One small pill does it all</h2>
+<p class="soft">It sits at the bottom of your screen, barely visible until you need it. You can also hide it.</p>
+<ul class="steps">
+<li><div class="pill"><span class="wave"></span></div><div><h3>Hold Fn and talk</h3><p>Let go, and the text is typed where your cursor is. Another key works too.</p></div></li>
+<li><div class="pill"><span class="dot">✕</span><span class="wave"></span><span class="dot stop"><svg width="11" height="11"><rect width="11" height="11" rx="2" fill="#fff"/></svg></span></div><div><h3>Tap Fn twice for hands-free</h3><p>SayPill keeps recording until you tap once more. Esc throws the recording away.</p></div></li>
+<li><div class="pill" style="padding:0 16px">Select a text field and press <span class="keys"><kbd>⌘</kbd><kbd>V</kbd></span></div><div><h3>No text field? Nothing gets lost</h3><p>Your text waits on the clipboard, and SayPill tells you.</p></div></li>
+<li><div class="idle"></div><div><h3>Then it gets out of the way</h3><p>After a few minutes without dictation, the speech model leaves your Mac’s memory.</p></div></li>
+</ul>
+</div></section>
+
+<section class="band dark" id="privacy"><div class="in two">
+<div><h2>Private, and you can check it</h2>
+<p class="soft">Most dictation apps send your voice to a server. SayPill has no server. The source code is public, so anyone can see what it does.</p>
+<p><a style="color:#fff" href="https://github.com/universal-everything/saypill">Read the source code</a></p></div>
+<dl>
+<dt>No account, no tracking, no ads</dt><dd>There is nothing to sign up for.</dd>
+<dt>Sound is never saved</dt><dd>It stays in memory while you dictate and is then dropped.</dd>
+<dt>Works without the internet</dt><dd>SayPill only goes online when you download a speech model.</dd>
+<dt>Your last 200 dictations stay with you</dt><dd>They’re stored only on your Mac. You can clear them or turn this off.</dd>
+</dl>
+</div></section>
+
+<section class="band"><div class="in two">
+<div><h2>Text you can send as it is</h2>
+<p class="soft">Greetings and sign-offs get their own lines in emails, long dictations get paragraphs, and “um” and “uh” disappear. Teach SayPill the names it gets wrong, once.</p>
+<h3 style="margin-top:28px">English, German and more</h3>
+<p class="soft">The recommended speech model knows 14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. A second model covers 25 European languages.</p></div>
+<img class="shot" src="settings-models.jpg" width="1600" height="1368" loading="lazy" alt="SayPill settings with two speech models to choose from">
+</div></section>
+
+<section class="band rose" id="setup"><div class="in two">
+<div><h2>Why macOS shows a big warning</h2>
+<p class="soft">SayPill has to notice its key and type into other apps. macOS 27.3 has only one permission for that, and its warning lists everything an app with this access could do. SayPill uses it only to notice the dictation key, see where your cursor is, and paste your text there.</p></div>
+<div><h3 style="margin-bottom:12px">Setup takes four steps</h3>
+<ol class="do"><li>Open the download and drag SayPill to Applications.</li><li>Open SayPill and allow the microphone.</li><li>Click <b>Allow…</b>, then <b>Override System Protections</b>. Click <b>OK</b> next to every item, then <b>Allow System &amp; App Protection Override</b>.</li><li>Let the speech model download, and try it out.</li></ol>
+<p class="soft">If System Settings opens instead, click <b>Add App</b> and choose SayPill. Older versions of macOS show a simple switch under Accessibility.</p></div>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>Questions</h2>
+<details><summary>Is it really free?</summary><p>Yes, also at work. There is no trial and no paid version.</p></details>
+<details><summary>Is it open source?</summary><p>The source code is public under the PolyForm Shield licence. You may read, use, change and share it, but not turn it into a product that competes with SayPill.</p></details>
+<details><summary>How much memory does it use?</summary><p>About 600 MB while a speech model is loaded, and far less when you haven’t dictated for a few minutes.</p></details>
+<details><summary>Does it work on Intel Macs?</summary><p>The app includes an Intel version, but it’s slower and hasn’t been tested on a real Intel Mac yet.</p></details>
+</div></section>
+</main>
+<footer><div class="in"><span>© 2026 Universal Everything GmbH</span><a href="privacy.html">Privacy policy</a><a href="legal.html">Legal notice</a><a href="https://github.com/universal-everything/saypill/blob/main/NOTICE.md">Credits</a></div></footer>
+<script>
+for (const w of document.querySelectorAll('.wave')) w.innerHTML = [30,45,75,95,60,35,50,85,100,70,45,60,40,30].map((h,i) => `<i style="--h:${h}%;animation-delay:-${(i*0.37)%1.1}s"></i>`).join('');
+</script>
+</body>
+</html>

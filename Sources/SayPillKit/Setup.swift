@@ -16,7 +16,7 @@ public final class SetupModel: ObservableObject {
     let controller: DictationController
     var onFinish: () -> Void
     private var loudMoments = 0
-    private let log = Logger(subsystem: "com.saypill.mac", category: "setup")
+    private let log = Logger(subsystem: "io.universaleverything.saypill", category: "setup")
     private var recorder: AudioRecorder?
 
     public init(controller: DictationController, from step: Step? = nil, onFinish: @escaping () -> Void = {}) {

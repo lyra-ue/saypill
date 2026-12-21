@@ -1,12 +1,23 @@
 # SayPill
 
-Dictation for the Mac that runs entirely on your Mac. Hold **Fn**, talk, let go: the text appears at your cursor, in any app.
+Free dictation for the Mac that runs entirely on your Mac. Hold **Fn**, talk, let go: the text appears at your cursor, in any app.
+
+![A dictated email with SayPill's pill below it](docs/dictation.jpg)
 
 - **Private:** speech becomes text on your Mac. No account, no server, no tracking.
 - **Hands-free:** tap Fn twice to keep recording, once to stop.
 - **Light on memory:** the speech model is loaded while you talk and leaves memory when it isn't used.
 - **Tidy text:** paragraphs, email greetings and sign-offs, and your own corrections for names.
 - **Swappable speech models:** Cohere Transcribe 2.0 Nano (455 MB, 14 languages) or Parakeet Ultra (631 MB, 25 languages).
+
+## The pill
+A small pill at the bottom of the screen shows what SayPill is doing. You can hide it when it isn't in use.
+
+![The pill while waiting, recording, transcribing and showing a note](docs/pill.jpg)
+
+| Settings | Speech models | Privacy |
+|---|---|---|
+| ![General settings](docs/settings-general.jpg) | ![Speech models](docs/settings-models.jpg) | ![Privacy page](docs/settings-privacy.jpg) |
 
 ## Requirements
 macOS 14 or later. Made for Macs with Apple silicon. The Intel version builds, but hasn't been tested on a real Intel Mac.
@@ -20,6 +31,8 @@ You need Xcode with Swift 6.2 or later.
 swift test              # runs the tests
 NETWORK_TESTS=1 swift test   # also tests the model download
 ```
+
+`./.build/release/saypill-dev screenshots <folder>` draws the pictures above again (after `swift build -c release`).
 
 Without an Apple Development certificate, macOS asks for the permissions again after every rebuild.
 SayPill needs the microphone, and access to all apps to notice the dictation key and to paste the text.

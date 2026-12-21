@@ -39,7 +39,7 @@ public final class DictationController: ObservableObject {
     private var session: Session?
     private var hotkey: HotkeyMonitor?
     /// Never logs what was said.
-    private let log = Logger(subsystem: "com.saypill.mac", category: "dictation")
+    private let log = Logger(subsystem: "io.universaleverything.saypill", category: "dictation")
     private var ticker: Timer?
     private var permissionTimer: Timer?
     private var bag = Set<AnyCancellable>()
