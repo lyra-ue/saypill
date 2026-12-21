@@ -2,6 +2,8 @@
 
 Free dictation for the Mac that runs entirely on your Mac. Hold **Fn**, talk, let go: the text appears at your cursor, in any app.
 
+**[Download for Mac](https://github.com/universal-everything/saypill/releases/latest/download/SayPill.dmg)** or see [saypill.universaleverything.io](https://saypill.universaleverything.io).
+
 ![A dictated email with SayPill's pill below it](docs/dictation.jpg)
 
 - **Private:** speech becomes text on your Mac. No account, no server, no tracking.
