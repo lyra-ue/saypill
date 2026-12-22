@@ -61,6 +61,9 @@ final class HotkeyMonitor {
     }
 
     func setTrigger(_ key: TriggerKey) { lock.withLock { trigger = key; machine = HotkeyMachine() } }
+    /// A switched-off monitor lets every key through. Monitors are never freed: the event tap points at them.
+    func setEnabled(_ on: Bool) { lock.withLock { enabled = on; machine = HotkeyMachine() } }
+    private var enabled = true
     func click() { send(lock.withLock { machine.click() }) }
     func reset() { lock.withLock { machine.reset() } }
 
@@ -98,6 +101,7 @@ final class HotkeyMonitor {
 
     func process(_ type: CGEventType, code: Int64, flags: UInt64, at now: TimeInterval) -> (actions: [HotkeyMachine.Action], swallow: Bool) {
         lock.withLock {
+            guard enabled else { return ([], false) }
             if code == Self.globe { return ([], trigger == .fn) }
             if type == .flagsChanged {
                 guard code == trigger.keyCode else { return ([], false) }

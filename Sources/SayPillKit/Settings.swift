@@ -26,6 +26,20 @@ public final class Settings: ObservableObject {
     @Published public var keepHistory: Bool { didSet { store.set(keepHistory, forKey: "keepHistory"); if !keepHistory { history = [] } } }
     @Published public var history: [HistoryEntry] { didSet { saveHistory() } }
 
+    /// Sky: hold this key and say what to do on the Mac. Off by default, and never the dictation key.
+    @Published public var skyKey: TriggerKey? { didSet { store.set(skyKey?.rawValue ?? "off", forKey: "skyKey") } }
+    @Published public var skyProvider: SkyProvider {
+        didSet {
+            store.set(skyProvider.rawValue, forKey: "skyProvider")
+            skyEndpoint = store.string(forKey: "skyEndpoint.\(skyProvider.rawValue)") ?? skyProvider.defaultEndpoint
+            skyModel = store.string(forKey: "skyModel.\(skyProvider.rawValue)") ?? skyProvider.defaultModel
+        }
+    }
+    @Published public var skyEndpoint: String { didSet { store.set(skyEndpoint, forKey: "skyEndpoint.\(skyProvider.rawValue)") } }
+    @Published public var skyModel: String { didSet { store.set(skyModel, forKey: "skyModel.\(skyProvider.rawValue)") } }
+    /// Ask before every step, not only those that send, pay, delete, move, run or agree.
+    @Published public var skyAskAlways: Bool { didSet { store.set(skyAskAlways, forKey: "skyAskAlways") } }
+
     /// How far the first-start setup got.
     public enum SetupState: String { case new, started, done }
     @Published public var setup: SetupState { didSet { store.set(setup.rawValue, forKey: "setup") } }
@@ -45,6 +59,12 @@ public final class Settings: ObservableObject {
         corrections = store.data(forKey: "corrections").flatMap { try? JSONDecoder().decode([Correction].self, from: $0) }
             ?? []
         keepHistory = store.bool(forKey: "keepHistory")
+        skyKey = TriggerKey(rawValue: store.string(forKey: "skyKey") ?? "")
+        let provider = SkyProvider(rawValue: store.string(forKey: "skyProvider") ?? "") ?? .local
+        skyProvider = provider
+        skyEndpoint = store.string(forKey: "skyEndpoint.\(provider.rawValue)") ?? provider.defaultEndpoint
+        skyModel = store.string(forKey: "skyModel.\(provider.rawValue)") ?? provider.defaultModel
+        skyAskAlways = store.bool(forKey: "skyAskAlways")
         history = (try? Data(contentsOf: historyFile)).flatMap { try? JSONDecoder().decode([HistoryEntry].self, from: $0) } ?? []
     }
 

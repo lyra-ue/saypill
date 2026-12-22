@@ -14,7 +14,13 @@ public final class LevelMeter: ObservableObject {
 
 @MainActor
 public final class DictationController: ObservableObject {
-    public enum Phase: Equatable { case idle, recording(handsFree: Bool), working, preparing, message(String), pasteYourself(String) }
+    public enum Phase: Equatable {
+        case idle, recording(handsFree: Bool), working, preparing, message(String), pasteYourself(String)
+        /// Sky is listening for a request, or busy with one. Shows a Stop button.
+        case skyListening, sky(String)
+        /// Sky asks before a step. Pay and delete need a click.
+        case skyAsk(String, needsClick: Bool)
+    }
 
     @Published public internal(set) var phase = Phase.idle
     @Published var downloads: [String: Double] = [:]
@@ -34,10 +40,25 @@ public final class DictationController: ObservableObject {
         let recorder = AudioRecorder(), model: SpeechModel, language: SpokenLanguage
         var text = Task<String, Error> { "" }
         var style = Style.hold
+        /// A request for Sky instead of text to insert.
+        var forSky = false
         init(model: SpeechModel, language: SpokenLanguage) { self.model = model; self.language = language }
     }
     private var session: Session?
     private var hotkey: HotkeyMonitor?
+    private var skyHotkey: HotkeyMonitor?
+    lazy var sky: SkyAgent = {
+        let agent = SkyAgent(settings: settings)
+        agent.show = { [weak self] phase in
+            guard let self, self.session == nil else { return }
+            switch phase {
+            case .message(let text)?: self.show(text, seconds: 5)
+            case let phase?: self.noticeCount += 1; self.phase = phase
+            case nil: self.phase = .idle
+            }
+        }
+        return agent
+    }()
     /// Never logs what was said.
     private let log = Logger(subsystem: "io.universaleverything.saypill", category: "dictation")
     private var ticker: Timer?
@@ -51,7 +72,8 @@ public final class DictationController: ObservableObject {
         let monitor = HotkeyMonitor(trigger: settings.trigger)
         monitor.onAction = { [weak self] in self?.handle($0) }
         hotkey = monitor
-        settings.$trigger.dropFirst().sink { [weak self] in self?.cancel(); self?.hotkey?.setTrigger($0) }.store(in: &bag)
+        settings.$trigger.dropFirst().sink { [weak self] in self?.cancel(); self?.hotkey?.setTrigger($0); self?.connectSky(self?.settings.skyKey, dictation: $0) }.store(in: &bag)
+        settings.$skyKey.sink { [weak self] in self?.connectSky($0, dictation: self?.settings.trigger) }.store(in: &bag)
         settings.$idleMinutes.sink { [host] m in Task { await host.setIdleLimit(m == 0 ? nil : .seconds(m * 60)) } }.store(in: &bag)
         settings.$modelID.removeDuplicates().sink { [weak self] id in self?.warmUp(SpeechModel.with(id: id)) }.store(in: &bag)
         refreshPermissions()
@@ -66,6 +88,7 @@ public final class DictationController: ObservableObject {
     func refreshPermissions() {
         let mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, apps = Permissions.allApps
         if let hotkey, !hotkey.isRunning, apps { log.info("key listener started: \(hotkey.start())") }
+        if let skyHotkey, !skyHotkey.isRunning, apps { log.info("sky key listener started: \(skyHotkey.start())") }
         if mic != micAllowed { micAllowed = mic }
         if apps != appsAllowed { appsAllowed = apps; log.info("access to all apps: \(apps)") }
     }
@@ -81,21 +104,38 @@ public final class DictationController: ObservableObject {
         }
     }
 
-    func barClicked() { hotkey?.click() }
-    func cancelClicked() { hotkey?.reset(); cancel() }
+    func barClicked() { if session?.forSky == true { skyHotkey?.click() } else { hotkey?.click() } }
+    func cancelClicked() { hotkey?.reset(); skyHotkey?.reset(); cancel() }
 
-    private func handle(_ action: HotkeyMachine.Action) {
-        log.info("key action: \(String(describing: action), privacy: .public)")
+    /// The Sky key gets its own listener. A second tap on a key never reaches the other one.
+    private func connectSky(_ key: TriggerKey?, dictation: TriggerKey?) {
+        guard let key, key != dictation else { skyHotkey?.setEnabled(false); return }
+        if let skyHotkey { skyHotkey.setTrigger(key); skyHotkey.setEnabled(true); return }
+        let monitor = HotkeyMonitor(trigger: key)
+        monitor.onAction = { [weak self] in self?.handle($0, forSky: true) }
+        skyHotkey = monitor
+        if appsAllowed { _ = monitor.start() }
+    }
+
+    func skyStopClicked() { skyHotkey?.reset(); if session?.forSky == true { cancel() }; sky.stop() }
+    func skyAllowClicked() { sky.answer(.allow) }
+
+    private func handle(_ action: HotkeyMachine.Action, forSky: Bool = false) {
+        log.info("key action: \(String(describing: action), privacy: .public)\(forSky ? " (sky)" : "", privacy: .public)")
+        if let session, session.forSky != forSky { return }  // the other key is busy
         switch action {
-        case .begin: begin()
-        case .lock: if let session { session.style = .handsFree; phase = .recording(handsFree: true) }
+        case .begin:
+            if forSky, sky.isRunning { sky.stop(); skyHotkey?.reset(); return }  // the Sky key also stops Sky
+            begin(forSky: forSky)
+        case .lock: if let session { session.style = .handsFree; phase = forSky ? .skyListening : .recording(handsFree: true) }
         case .finish: finish()
         case .cancel: cancel()
         }
     }
 
-    private func begin() {
+    private func begin(forSky: Bool = false) {
         guard session == nil else { return }
+        if !forSky, sky.isRunning { sky.stop() }  // dictating takes the Mac back
         guard micAllowed else {
             hotkey?.reset()
             show("Allow the microphone in Settings")
@@ -104,9 +144,10 @@ public final class DictationController: ObservableObject {
         let model = settings.model
         guard model.isInstalled else { hotkey?.reset(); show("Download \(model.name) in Settings"); return }
         let new = Session(model: model, language: settings.language)
+        new.forSky = forSky
         session = new
         meter.clear()
-        phase = .recording(handsFree: false)
+        phase = forSky ? .skyListening : .recording(handsFree: false)
         if settings.sounds { NSSound(named: "Tink")?.play() }
         new.recorder.onLevel = { [weak self, weak new] v in
             DispatchQueue.main.async { MainActor.assumeIsolated { if let self, self.session === new { self.meter.push(v) } } }
@@ -151,6 +192,11 @@ public final class DictationController: ObservableObject {
             if let rest = done.recorder.take({ $0.count }) { enqueue(rest, in: done) }
             do {
                 let raw = try await done.text.value
+                if done.forSky {
+                    if phase == .working { phase = .idle }
+                    sky.run(TextRules.apply(settings.corrections, to: raw))
+                    return
+                }
                 let text = await laidOut(TextRules.apply(settings.corrections, to: raw))
                 if phase == .working { phase = .idle }
                 if !text.isEmpty { practiced.insert(done.style) }
@@ -212,7 +258,7 @@ public final class DictationController: ObservableObject {
             if phase == notice, noticeCount == mine { phase = .idle }
         }
     }
-    private var noticeCount = 0
+    fileprivate(set) var noticeCount = 0
     /// When the current note disappears by itself.
     private(set) var noticeEnds = Date.distantPast
     static let pasteNoteSeconds = 10.0

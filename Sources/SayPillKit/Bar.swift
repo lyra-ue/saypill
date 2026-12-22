@@ -31,6 +31,9 @@ public struct BarView: View {
         case .preparing: return CGSize(width: 270, height: 44)
         case .message: return CGSize(width: 400, height: 44)
         case .pasteYourself: return CGSize(width: 392, height: 44)
+        case .skyListening: return CGSize(width: 200, height: 44)
+        case .sky: return CGSize(width: 330, height: 44)
+        case .skyAsk: return CGSize(width: 420, height: 44)
         }
     }
 
@@ -89,7 +92,33 @@ public struct BarView: View {
                 Spacer(minLength: 0)
                 Countdown(ends: controller.noticeEnds, total: DictationController.pasteNoteSeconds) { round("xmark", .white.opacity(0.18), "Dismiss", controller.dismissNotice) }
             }
+        case .skyListening:
+            pill {
+                skyMark
+                Waveform(meter: controller.meter).frame(maxWidth: .infinity)
+                round("stop.fill", .red, "Stop Sky", controller.skyStopClicked)
+            }
+        case .sky(let text):
+            pill {
+                skyMark
+                label(text)
+                Spacer(minLength: 0)
+                round("stop.fill", .red, "Stop Sky (Esc)", controller.skyStopClicked)
+            }
+        case .skyAsk(let question, let needsClick):
+            pill {
+                skyMark
+                label(question)
+                Spacer(minLength: 0)
+                Button("Allow", action: controller.skyAllowClicked).buttonStyle(.borderedProminent).controlSize(.small)
+                    .keyboardShortcut(needsClick ? nil : .defaultAction)
+                round("xmark", .white.opacity(0.18), "Don’t allow, stop", controller.skyStopClicked)
+            }
         }
+    }
+
+    private var skyMark: some View {
+        Image(systemName: "sparkles").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.85)).padding(.leading, 6).accessibilityLabel("Sky")
     }
 
     private func pill<C: View>(@ViewBuilder _ inner: () -> C) -> some View {

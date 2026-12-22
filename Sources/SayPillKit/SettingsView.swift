@@ -1,7 +1,7 @@
 import SwiftUI
 
 public struct SettingsView: View {
-    public enum Page: String, CaseIterable { case general = "General", models = "Models", corrections = "Corrections", history = "History", privacy = "Privacy", about = "About" }
+    public enum Page: String, CaseIterable { case general = "General", models = "Models", sky = "Sky", corrections = "Corrections", history = "History", privacy = "Privacy", about = "About" }
     @ObservedObject var controller: DictationController
     @ObservedObject var settings: Settings
     @ObservedObject var updates: Updates
@@ -20,6 +20,7 @@ public struct SettingsView: View {
             switch page {
             case .general: general
             case .models: models
+            case .sky: SkySettingsView(controller: controller, settings: settings)
             case .corrections: corrections
             case .history: history
             case .privacy: PrivacyView()
@@ -34,8 +35,13 @@ public struct SettingsView: View {
         Form {
             Section {
                 LabeledContent { Button("Privacy…") { page = .privacy } } label: {
-                    Label("Runs entirely on this Mac", systemImage: "lock.fill")
-                    Text("Your voice and text are never sent anywhere.")
+                    if settings.skyKey != nil, settings.skyProvider.leavesMac {
+                        Label("Dictation runs entirely on this Mac", systemImage: "lock.fill")
+                        Text("Your dictation is never sent anywhere. Sky sends your requests and screen to \(settings.skyProvider == .anthropic ? "Anthropic" : "the server you chose").")
+                    } else {
+                        Label("Runs entirely on this Mac", systemImage: "lock.fill")
+                        Text("Your voice and text are never sent anywhere.")
+                    }
                 }
             }
             Section("Permissions") {
